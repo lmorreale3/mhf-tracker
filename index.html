@@ -162,7 +162,7 @@ const TABS={
 };
 const KEYS=Object.keys(TABS);
 const data={};KEYS.forEach(k=>data[k]=[]);
-const loaded={};let sb=null,me=null,tab='actions',editing=null,lastDel=null,chan=null;
+const loaded={};let sb=null,me=null,tab='actions',editing=null,lastUndo=null,chan=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today=()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate())};
@@ -253,23 +253,28 @@ async function save(k,id,obj,msg){
  if(error){status('Could not save: '+error.message);return false}
  apply(k,id,obj);render();if(msg)toast(msg);return true
 }
-function toast(t,undo){$('toastt').textContent=t;$('undo').style.display=undo?'':'none';$('toast').classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>$('toast').classList.remove('on'),undo?8000:2500)}
+function plain(it){if(!it)return null;const o={...it};delete o.id;return o}
+async function change(k,id,prev,next,msg){if(await save(k,id,next,null)){lastUndo={k,id,prev};toast(msg,true)}}
+function toast(t,undo){$('toastt').textContent=t;$('undo').style.display=undo?'':'none';$('toast').classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>$('toast').classList.remove('on'),undo?15000:2500)}
+document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='z'&&!editing&&lastUndo&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'')){e.preventDefault();$('undo').click()}});
 $('dlg').addEventListener('submit',async e=>{e.preventDefault();if(!editing)return;const{k,it}=editing;const o={...(it||{})};delete o.id;
  for(const[n]of TABS[k].fields)o[n]=($('f_'+n).value||'').trim();
  if(!o[TABS[k].main]){$('f_'+TABS[k].main).focus();return}
  if(it?.suggested&&$('f_checked')?.checked)o.suggested=false;
  if(!it)o.createdAt=Date.now();
- if(await save(k,it?.id||nid(),stamp(o),'Saved'))closeEd()});
+ const id=it?.id||nid();if(await save(k,id,stamp(o),null)){lastUndo={k,id,prev:plain(it)};closeEd();toast(it?'Saved':'Added',true)}});
 $('cancel').onclick=closeEd;
 $('ov').addEventListener('click',e=>{if(e.target===$('ov'))closeEd()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&editing)closeEd()});
 $('delb').onclick=async()=>{if($('delb').textContent==='Delete'){$('delb').textContent='Really delete?';return}
- const{k,it}=editing;const{error}=await sb.from('items').delete().eq('collection',k).eq('id',it.id);if(error){status('Could not delete: '+error.message);return}apply(k,it.id,null);render();lastDel={k,it};closeEd();toast('Deleted',true)};
-$('undo').onclick=async()=>{if(!lastDel)return;const{k,it}=lastDel;const o={...it};delete o.id;await save(k,it.id,stamp(o),'Restored');lastDel=null};
+ const{k,it}=editing;const{error}=await sb.from('items').delete().eq('collection',k).eq('id',it.id);if(error){status('Could not delete: '+error.message);return}apply(k,it.id,null);render();lastUndo={k,id:it.id,prev:plain(it)};closeEd();toast('Deleted',true)};
+$('undo').onclick=async()=>{if(!lastUndo)return;const{k,id,prev}=lastUndo;lastUndo=null;$('toast').classList.remove('on');
+ if(prev){await save(k,id,stamp({...prev}),'Undone')}
+ else{const{error}=await sb.from('items').delete().eq('collection',k).eq('id',id);if(error){status('Could not undo: '+error.message);return}apply(k,id,null);render();toast('Undone')}};
 $('add').onclick=()=>openEd(tab,null);
 $('list').addEventListener('click',async e=>{const b=e.target.closest('[data-ed]');if(b){openEd(tab,data[tab].find(i=>i.id===b.dataset.ed));return}
- const ok=e.target.closest('[data-ok]');if(ok){const it=data[tab].find(i=>i.id===ok.dataset.ok);if(it){const o={...it};delete o.id;o.suggested=false;await save(tab,it.id,stamp(o),'Marked as checked')}}});
-$('list').addEventListener('change',async e=>{const c=e.target.closest('[data-done]');if(!c)return;const it=data.actions.find(i=>i.id===c.dataset.done);if(!it)return;const o={...it};delete o.id;o.status=c.checked?'done':'open';await save('actions',it.id,stamp(o),c.checked?'Marked done':'Reopened')});
+ const ok=e.target.closest('[data-ok]');if(ok){const it=data[tab].find(i=>i.id===ok.dataset.ok);if(it){const o=plain(it);o.suggested=false;await change(tab,it.id,plain(it),stamp(o),'Marked as checked')}}});
+$('list').addEventListener('change',async e=>{const c=e.target.closest('[data-done]');if(!c)return;const it=data.actions.find(i=>i.id===c.dataset.done);if(!it)return;const o=plain(it);o.status=c.checked?'done':'open';await change('actions',it.id,plain(it),stamp(o),c.checked?'Marked done':'Reopened')});
 ['q','showdone','onlysug'].forEach(i=>$(i).addEventListener('input',renderList));
 $('copy').onclick=async()=>{const k=tab;const f=TABS[k].fields;const txt=TABS[k].label+'\n\n'+visible(k).map(it=>f.filter(([n])=>it[n]&&n!=='source').map(([n,l])=>`${l}: ${n==='due'||n==='date'||n==='end'?fmt(it[n]):it[n]}`).join('\n')).join('\n\n');try{await navigator.clipboard.writeText(txt);toast('Copied')}catch(e){toast('Copy was blocked by the browser')}};
 function route(){const h=location.hash.slice(1);tab=KEYS.includes(h)?h:'actions';render()}
